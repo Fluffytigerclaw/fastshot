@@ -95,9 +95,9 @@ class MainActivity : Activity() {
         url.setText(prefs.getString("url", ""))
         root.addView(url)
 
-        root.addView(btn("Start  (floating button)", 0xFFFF6B2C.toInt()) { start() })
+        root.addView(btn("Start auto-send", 0xFFFF6B2C.toInt()) { start() })
         root.addView(btn("Stop", 0xFF2A2A3C.toInt()) {
-            startService(Intent(this, CaptureService::class.java).setAction(CaptureService.STOP))
+            startService(Intent(this, AutoService::class.java).setAction(AutoService.STOP))
             refresh()
         })
 
@@ -109,7 +109,7 @@ class MainActivity : Activity() {
         root.addView(status)
 
         val help = TextView(this)
-        help.text = "After Start, a \uD83D\uDCF8 bubble floats over every app. Tap it to capture and send instantly. Drag to move it. You can also use the Capture button in the notification."
+        help.text = "Tap Start once. After that, every screenshot you take normally (power + volume) is sent to your webhook automatically. When asked for photo access, choose Allow all."
         help.textSize = 13f
         help.setTextColor(0xFF6A6A80.toInt())
         help.setPadding(0, dp(16), 0, 0)
@@ -124,9 +124,12 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        status.text = if (CaptureService.running) "\u25CF Running" else "\u25CB Stopped"
-        status.setTextColor(if (CaptureService.running) 0xFF3DDC84.toInt() else 0xFFB0B0C4.toInt())
+        status.text = if (AutoService.running) "\u25CF Running" else "\u25CB Stopped"
+        status.setTextColor(if (AutoService.running) 0xFF3DDC84.toInt() else 0xFFB0B0C4.toInt())
     }
+
+    private fun mediaPerm() =
+        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
 
     private fun start() {
         val u = url.text.toString().trim()
@@ -135,30 +138,29 @@ class MainActivity : Activity() {
             return
         }
         prefs.edit().putString("url", u).apply()
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Allow 'Display over other apps', then press Start again", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            return
-        }
+        val need = ArrayList<String>()
+        if (checkSelfPermission(mediaPerm()) != PackageManager.PERMISSION_GRANTED) need.add(mediaPerm())
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        ) need.add(Manifest.permission.POST_NOTIFICATIONS)
+        if (need.isNotEmpty()) {
+            requestPermissions(need.toTypedArray(), 3)
+            return
         }
-        val mpm = getSystemService(MediaProjectionManager::class.java)
-        startActivityForResult(mpm.createScreenCaptureIntent(), 1)
+        launch()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 1 && resultCode == RESULT_OK && data != null) {
-            val i = Intent(this, CaptureService::class.java)
-            i.putExtra("code", resultCode)
-            i.putExtra("data", data)
-            startForegroundService(i)
-            Toast.makeText(this, "Ready \u2014 tap the \uD83D\uDCF8 bubble", Toast.LENGTH_SHORT).show()
-            moveTaskToBack(true)
+    private fun launch() {
+        startForegroundService(Intent(this, AutoService::class.java))
+        Toast.makeText(this, "On \u2014 take a screenshot!", Toast.LENGTH_SHORT).show()
+        status.postDelayed({ refresh() }, 500)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 3) {
+            if (checkSelfPermission(mediaPerm()) == PackageManager.PERMISSION_GRANTED) launch()
+            else Toast.makeText(this, "Photo access is required (choose Allow all)", Toast.LENGTH_LONG).show()
         }
     }
 }
