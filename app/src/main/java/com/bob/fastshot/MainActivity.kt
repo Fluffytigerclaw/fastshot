@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: SharedPreferences
     private lateinit var url: EditText
     private lateinit var status: TextView
+    private lateinit var interval: EditText
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -95,9 +96,30 @@ class MainActivity : Activity() {
         url.setText(prefs.getString("url", ""))
         root.addView(url)
 
-        root.addView(btn("Start auto-send", 0xFFFF6B2C.toInt()) { start() })
+        val l2 = TextView(this)
+        l2.text = "SECONDS BETWEEN SCREENSHOTS (min 2)"
+        l2.textSize = 12f
+        l2.setTextColor(0xFFFF6B2C.toInt())
+        l2.typeface = Typeface.DEFAULT_BOLD
+        l2.setPadding(0, dp(20), 0, dp(8))
+        root.addView(l2)
+        interval = EditText(this)
+        interval.setTextColor(Color.WHITE)
+        interval.textSize = 14f
+        interval.setSingleLine(true)
+        interval.inputType = InputType.TYPE_CLASS_NUMBER
+        val ig2 = GradientDrawable()
+        ig2.cornerRadius = dp(14).toFloat()
+        ig2.setColor(0xFF161622.toInt())
+        ig2.setStroke(dp(1), 0xFF2A2A3C.toInt())
+        interval.background = ig2
+        interval.setPadding(dp(16), dp(16), dp(16), dp(16))
+        interval.setText(prefs.getString("interval", "3"))
+        root.addView(interval)
+
+        root.addView(btn("Start capturing", 0xFFFF6B2C.toInt()) { start() })
         root.addView(btn("Stop", 0xFF2A2A3C.toInt()) {
-            startService(Intent(this, AutoService::class.java).setAction(AutoService.STOP))
+            startService(Intent(this, CaptureService::class.java).setAction(CaptureService.STOP))
             refresh()
         })
 
@@ -109,7 +131,7 @@ class MainActivity : Activity() {
         root.addView(status)
 
         val help = TextView(this)
-        help.text = "Tap Start once. After that, every screenshot you take normally (power + volume) is sent to your webhook automatically. When asked for photo access, choose Allow all."
+        help.text = "Tap Start. FastShot captures your screen every few seconds, sends each shot to your webhook, and keeps nothing on your phone. A notification stays visible the whole time \u2014 tap Stop there or here to end it."
         help.textSize = 13f
         help.setTextColor(0xFF6A6A80.toInt())
         help.setPadding(0, dp(16), 0, 0)
@@ -124,12 +146,9 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        status.text = if (AutoService.running) "\u25CF Running" else "\u25CB Stopped"
-        status.setTextColor(if (AutoService.running) 0xFF3DDC84.toInt() else 0xFFB0B0C4.toInt())
+        status.text = if (CaptureService.running) "\u25CF Running" else "\u25CB Stopped"
+        status.setTextColor(if (CaptureService.running) 0xFF3DDC84.toInt() else 0xFFB0B0C4.toInt())
     }
-
-    private fun mediaPerm() =
-        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
 
     private fun start() {
         val u = url.text.toString().trim()
@@ -137,30 +156,27 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Enter a valid Discord webhook URL", Toast.LENGTH_LONG).show()
             return
         }
-        prefs.edit().putString("url", u).apply()
-        val need = ArrayList<String>()
-        if (checkSelfPermission(mediaPerm()) != PackageManager.PERMISSION_GRANTED) need.add(mediaPerm())
+        val sec = interval.text.toString().trim().toIntOrNull() ?: 3
+        prefs.edit().putString("url", u).putString("interval", (if (sec < 2) 2 else sec).toString()).apply()
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) need.add(Manifest.permission.POST_NOTIFICATIONS)
-        if (need.isNotEmpty()) {
-            requestPermissions(need.toTypedArray(), 3)
-            return
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
         }
-        launch()
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        startActivityForResult(mpm.createScreenCaptureIntent(), 1)
     }
 
-    private fun launch() {
-        startForegroundService(Intent(this, AutoService::class.java))
-        Toast.makeText(this, "On \u2014 take a screenshot!", Toast.LENGTH_SHORT).show()
-        status.postDelayed({ refresh() }, 500)
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 3) {
-            if (checkSelfPermission(mediaPerm()) == PackageManager.PERMISSION_GRANTED) launch()
-            else Toast.makeText(this, "Photo access is required (choose Allow all)", Toast.LENGTH_LONG).show()
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 1 && resultCode == RESULT_OK && data != null) {
+            val i = Intent(this, CaptureService::class.java)
+            i.putExtra("code", resultCode)
+            i.putExtra("data", data)
+            startForegroundService(i)
+            Toast.makeText(this, "Capturing started", Toast.LENGTH_SHORT).show()
+            moveTaskToBack(true)
         }
     }
 }
