@@ -17,7 +17,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
-      - run: gradle assembleDebug --no-daemon
+      - name: Build
+        run: |
+          set +e
+          gradle assembleDebug --no-daemon --stacktrace > build.log 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            grep -E "^e: |error:|What went wrong|Caused by|> " build.log | head -15 | while read -r l; do echo "::error::$l"; done
+          fi
+          exit $rc
       - uses: actions/upload-artifact@v4
         with:
           name: FastShot-apk
